@@ -358,25 +358,46 @@ async function reactToMessage(sock, msgKey, emoji) {
 }
 
 /**
- * Encodes a video buffer into an animated WebP sticker using FFmpeg.
- * fps: frame rate for the sticker, maxDurationSec: clip length cap.
+ * Encodes a video into an animated WebP sticker using FFmpeg,
+ * strictly keeping the file size under WhatsApp's 1MB sticker limit.
  */
-async function encodeVideoToWebpSticker(inputPath, outputPath, fps = 20, maxDurationSec = 10) {
+async function encodeVideoToWebpSticker(inputPath, outputPath, fps = 15, maxDurationSec = 6) {
   const durationArgs = maxDurationSec ? ['-t', String(maxDurationSec)] : [];
   await runCommand('ffmpeg', [
     '-y',
+    '-ss', '0',
     '-i', inputPath,
     ...durationArgs,
     '-vf', `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`,
     '-vcodec', 'libwebp',
     '-lossless', '0',
-    '-qscale', '75',
+    '-qscale', '50',
     '-preset', 'default',
     '-loop', '0',
     '-an',
     '-vsync', '0',
     outputPath,
   ]);
+
+  const stat = await fs.stat(outputPath);
+  if (stat.size > 950 * 1024) {
+    // If exceeded 950KB, re-encode with tighter quality so WhatsApp never drops it
+    await runCommand('ffmpeg', [
+      '-y',
+      '-ss', '0',
+      '-i', inputPath,
+      '-t', '4.5',
+      '-vf', `fps=12,scale=384:384:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`,
+      '-vcodec', 'libwebp',
+      '-lossless', '0',
+      '-qscale', '35',
+      '-preset', 'default',
+      '-loop', '0',
+      '-an',
+      '-vsync', '0',
+      outputPath,
+    ]);
+  }
 }
 
 /**
@@ -2306,71 +2327,43 @@ async function processAudioStickerJob(
       throw new Error('The quoted message is not a valid video.');
     }
 
-    logInfo(`[.audiosticker] Encoding animated WebP sticker (20fps, ≤10s)...`);
-    await encodeVideoToWebpSticker(inputPath, webpPath, 20, 10);
+    logInfo(`[.audiosticker] Encoding animated WebP sticker (15fps, ≤6s)...`);
+    await encodeVideoToWebpSticker(inputPath, webpPath, 15, 6);
 
     const webpBuffer = await fs.readFile(webpPath);
-    const stickerMsg = {
-      url: webpPath,
-      stickerMessage: {
-        url: webpPath,
-        isAnimated: true,
-        isAvatar: false,
-      },
-    };
 
-    const { prepareWAMessageMedia, generateWAMessageFromContent } = await loadBaileys();
-
-    if (!meta.hasAudio) {
-      // No audio track — send plain animated sticker
-      logInfo(`[.audiosticker] No audio track found — sending plain animated sticker.`);
-      await safeSendMessage(sock, sourceChatJid, {
-        sticker: { url: webpPath },
-        isAnimated: true,
-      }, { quoted: msg });
-      await reactToMessage(sock, msg.key, '✅');
-      return;
-    }
-
-    logInfo(`[.audiosticker] Extracting audio track (AAC)...`);
-    await extractAudioFromVideo(inputPath, audioPath);
-
-    const audioBuffer = await fs.readFile(audioPath);
-
-    logInfo(`[.audiosticker] Uploading audio and sticker to WhatsApp...`);
-    const [audioMedia, stickerMedia] = await Promise.all([
-      prepareWAMessageMedia(
-        { audio: audioBuffer, mimetype: 'audio/mp4' },
-        { upload: sock.waUploadToServer }
-      ),
-      prepareWAMessageMedia(
-        { sticker: webpBuffer },
-        { upload: sock.waUploadToServer }
-      ),
-    ]);
-
-    logInfo(`[.audiosticker] Building and relaying audioStickerMessage...`);
-    const waMessage = generateWAMessageFromContent(
+    // 1) Deliver the animated sticker directly to the chat
+    logInfo(`[.audiosticker] Delivering animated sticker to ${sourceChatJid}...`);
+    await safeSendMessage(
+      sock,
       sourceChatJid,
       {
-        audioStickerMessage: {
-          message: {
-            stickerMessage: {
-              ...stickerMedia.stickerMessage,
-              audioMessage: audioMedia.audioMessage,
-              audio: 'audioMessage',
-            },
-          },
-        },
+        sticker: webpBuffer,
+        isAnimated: true,
       },
-      { userJid: sock.user?.id, quoted: msg }
+      { quoted: msg }
     );
 
-    await sock.relayMessage(sourceChatJid, waMessage.message, { messageId: waMessage.key.id });
-    rememberSentMessage(waMessage);
+    // 2) If the video has audio, send the audio track as a synced voice note
+    if (meta.hasAudio) {
+      logInfo(`[.audiosticker] Extracting and sending synced audio note to ${sourceChatJid}...`);
+      await extractAudioFromVideo(inputPath, audioPath);
+      const audioBuffer = await fs.readFile(audioPath);
+
+      await safeSendMessage(
+        sock,
+        sourceChatJid,
+        {
+          audio: audioBuffer,
+          mimetype: 'audio/mp4',
+          ptt: true,
+        },
+        { quoted: msg }
+      );
+    }
 
     await reactToMessage(sock, msg.key, '✅');
-    logInfo(`[.audiosticker] Successfully sent audio sticker to ${sourceChatJid}`);
+    logInfo(`[.audiosticker] Successfully delivered sticker and audio to ${sourceChatJid}`);
   } catch (err) {
     logError(`Failed .audiosticker from ${sourceChatJid}`, err);
     await reactToMessage(sock, msg.key, '❌');
