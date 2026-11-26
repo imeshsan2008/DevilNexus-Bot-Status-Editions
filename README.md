@@ -51,6 +51,7 @@ A lightweight, **zero-database**, CommonJS Node.js WhatsApp bot built with **Bai
 | :--- | :--- | :--- |
 | `.hd` / `.send` | Reply to image/video file (or put in caption) | Returns the media in **full original quality, bitrate & FPS**. Forward the returned video/photo directly to **My Status** to share Status in full quality. |
 | `.hd <caption>` | Reply to image/video file | Same as `.hd`, with a custom caption (keeps original caption if omitted). |
+| `.as` / `.audiosticker` | Reply to video | Converts the video into an **audio-synced animated WhatsApp sticker** (≤10s, 20 fps, AAC audio). |
 | *(Status Reply)* | Reply to owner's Status with `send`, `one`, `ewanna`, `dpn`, `danna`, `mata one`, `.send` | **Auto-sends the Status media** directly to the contact in full HD original quality. |
 | `.menu` / `.help` | Send anywhere | Displays the built-in user manual. |
 | `.ping` | Send anywhere | Measures real WhatsApp server round-trip latency (`ms`). |
