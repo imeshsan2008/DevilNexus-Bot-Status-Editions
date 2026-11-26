@@ -194,6 +194,8 @@ async function loadBaileys() {
     downloadMediaMessage: mod.downloadMediaMessage,
     fetchLatestBaileysVersion: mod.fetchLatestBaileysVersion,
     useMultiFileAuthState: mod.useMultiFileAuthState,
+    prepareWAMessageMedia: mod.prepareWAMessageMedia,
+    generateWAMessageFromContent: mod.generateWAMessageFromContent,
   };
 
   return cachedBaileys;
@@ -261,7 +263,7 @@ function buildMenuText() {
     '• `.menu` — Show this user manual.',
     '',
     '*5. Owner-Only Commands*',
-    '• `.status` — Reply to media/file (or caption it) to post directly to bot Status in full original quality & FPS (videos >60s auto-split into 60s parts).',
+    '• `.status` / `.st` — Reply to media/file (or caption it) to post directly to bot Status in full original quality & FPS (videos >60s auto-split into 60s parts).',
     '• `.statusinfo` — Check active Status privacy & viewer count.',
     '• `.save` — Reply to any regular (non-View Once) photo, video, audio, or file to copy it privately to your inbox.',
     '',
@@ -2317,6 +2319,8 @@ async function processAudioStickerJob(
       },
     };
 
+    const { prepareWAMessageMedia, generateWAMessageFromContent } = await loadBaileys();
+
     if (!meta.hasAudio) {
       // No audio track — send plain animated sticker
       logInfo(`[.audiosticker] No audio track found — sending plain animated sticker.`);
@@ -2333,34 +2337,40 @@ async function processAudioStickerJob(
 
     const audioBuffer = await fs.readFile(audioPath);
 
-    // Prepare sticker message proto first
-    const preparedSticker = await safeSendMessage(sock, sourceChatJid, {
-      sticker: { url: webpPath },
-      isAnimated: true,
-    }, { quoted: msg });
+    logInfo(`[.audiosticker] Uploading audio and sticker to WhatsApp...`);
+    const [audioMedia, stickerMedia] = await Promise.all([
+      prepareWAMessageMedia(
+        { audio: audioBuffer, mimetype: 'audio/mp4' },
+        { upload: sock.waUploadToServer }
+      ),
+      prepareWAMessageMedia(
+        { sticker: webpBuffer },
+        { upload: sock.waUploadToServer }
+      ),
+    ]);
 
-    // Build audioStickerMessage using the sticker's proto data
-    const sentStickerProto = preparedSticker?.message?.stickerMessage;
-    if (sentStickerProto) {
-      await safeSendMessage(sock, sourceChatJid, {
+    logInfo(`[.audiosticker] Building and relaying audioStickerMessage...`);
+    const waMessage = generateWAMessageFromContent(
+      sourceChatJid,
+      {
         audioStickerMessage: {
           message: {
             stickerMessage: {
-              ...sentStickerProto,
-              audioMessage: {
-                url: audioPath,
-                mimetype: 'audio/mp4',
-                fileLength: audioBuffer.length,
-              },
+              ...stickerMedia.stickerMessage,
+              audioMessage: audioMedia.audioMessage,
               audio: 'audioMessage',
             },
           },
         },
-      }, { quoted: msg });
-    }
+      },
+      { userJid: sock.user?.id, quoted: msg }
+    );
+
+    await sock.relayMessage(sourceChatJid, waMessage.message, { messageId: waMessage.key.id });
+    rememberSentMessage(waMessage);
 
     await reactToMessage(sock, msg.key, '✅');
-    logInfo(`[.audiosticker] Sent audio sticker to ${sourceChatJid}`);
+    logInfo(`[.audiosticker] Successfully sent audio sticker to ${sourceChatJid}`);
   } catch (err) {
     logError(`Failed .audiosticker from ${sourceChatJid}`, err);
     await reactToMessage(sock, msg.key, '❌');
@@ -2671,7 +2681,7 @@ async function startBot() {
           continue;
         }
 
-        const directStatusMatch = directTrimmed.match(/^\.status(?:\s+([\s\S]*))?$/i);
+        const directStatusMatch = directTrimmed.match(/^\.(?:status|st)(?:\s+([\s\S]*))?$/i);
         if (directStatusMatch && isOwner) {
           const cmdCaption = (directStatusMatch[1] || '').trim();
           logInfo(`Queued direct .status (${directMedia.kind}) from ${remoteJid}`);
@@ -2912,7 +2922,7 @@ async function startBot() {
         continue;
       }
 
-      const statusCmdMatch = trimmedText.match(/^\.status(?:\s+([\s\S]*))?$/i);
+      const statusCmdMatch = trimmedText.match(/^\.(?:status|st)(?:\s+([\s\S]*))?$/i);
       if (statusCmdMatch && isOwner) {
         const quotedMedia = extractQuotedMedia(contextInfo);
         if (!quotedMedia) {
@@ -2920,7 +2930,7 @@ async function startBot() {
             sock,
             ownerReplyJid,
             {
-              text: 'Reply to (quote) a video, photo, or image/video file with `.status` to post it to Status in full original quality.',
+              text: 'Reply to (quote) a video, photo, or image/video file with `.status` (or `.st`) to post it to Status in full original quality.',
             },
             ownerReplyOpts
           );
@@ -2928,7 +2938,7 @@ async function startBot() {
         }
 
         const cmdCaption = (statusCmdMatch[1] || '').trim();
-        logInfo(`Queued quoted .status (${quotedMedia.kind}) from ${remoteJid}`);
+        logInfo(`Queued quoted .status/.st (${quotedMedia.kind}) from ${remoteJid}`);
         enqueueJob(() =>
           processStatusCommandJob(
             sock,

@@ -61,8 +61,8 @@ A lightweight, **zero-database**, CommonJS Node.js WhatsApp bot built with **Bai
 ### Owner-Only Commands (`fromMe` Only)
 | Command | Usage | Description |
 | :--- | :--- | :--- |
-| `.status` | Reply to media/file (or put in caption) | Posts directly to the bot's Status in full original quality & native FPS. |
-| `.status <caption>` | Reply to media/file | Posts directly to Status with your custom caption. |
+| `.status` / `.st` | Reply to media/file (or put in caption) | Posts directly to the bot's Status in full original quality & native FPS (auto-splits videos >60s). |
+| `.status <caption>` / `.st <caption>` | Reply to media/file | Posts directly to Status with your custom caption. |
 | `.statusinfo` | Send anywhere | Shows active WhatsApp Status privacy mode, cached contacts, excluded count, and viewer count. |
 | `.save` | Reply to regular photo/video/audio/file | Privately copies regular (non–View Once) media to your **Message yourself** inbox. |
 
