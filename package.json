@@ -1,0 +1,19 @@
+{
+  "name": "hd-status-sender-main",
+  "version": "1.0.0",
+  "description": "A lightweight, **zero-database**, CommonJS Node.js WhatsApp bot built with **Baileys** and **FFmpeg** that returns images and videos in **full original quality, original bitrate, and original FPS (including 60 fps)**—and lets you post crisp, zero-quality-drop WhatsApp Status updates directly from a Linux VPS.",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.0-rc14",
+    "pino": "^10.4.0",
+    "qrcode-terminal": "^0.12.0"
+  }
+}

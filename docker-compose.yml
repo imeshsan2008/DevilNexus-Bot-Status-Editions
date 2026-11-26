@@ -1,0 +1,17 @@
+services:
+  hd-status-bot:
+    build: .
+    container_name: devilnexus-status-bot
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+    environment:
+      - NODE_ENV=production
+      - AUTH_DIR=/app/auth_info
+      - AUTO_SEND_STATUS=true
+      # - ALLOWED_NUMBERS=
+      # - STATUS_CONTACTS=
+      # - STATUS_EXCEPT=
+      # - FFMPEG_PRESET=veryfast
+    volumes:
+      - ./auth_info:/app/auth_info
