@@ -219,7 +219,14 @@ pm2 save
 
 ---
 
+## Special Thanks
+
+Special thanks and appreciation to:
+- **[Vihanga](https://github.com/vihangafr)** ([@vihangafr](https://github.com/vihangafr?tab=repositories)) for insights, resources, and contributions.
+
+---
+
 ## Disclaimer
 
 This project uses the unofficial [`@whiskeysockets/baileys`](https://github.com/WhiskeySockets/Baileys) WhatsApp Web library and is not affiliated with, endorsed by, or sponsored by WhatsApp LLC or Meta Platforms, Inc. Use responsibly and avoid spam or automated bulk messaging to minimize account-restriction risks.
-# DevilNexus-Bot-Status-Editions
+
