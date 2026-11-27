@@ -257,7 +257,6 @@ function buildMenuText() {
     '• Any other caption text is kept; empty caption stays empty.',
     '',
     '*4. Public Utilities*',
-    '• `.as` / `.audiosticker` — Reply to a video to create an audio-synced animated sticker.',
     '• `.ping` — Check bot & WhatsApp server latency.',
     '• `.runtime` — Check bot uptime, RAM usage & queue.',
     '• `.menu` — Show this user manual.',
@@ -355,65 +354,6 @@ async function reactToMessage(sock, msgKey, emoji) {
   } catch {
     // Reactions are non-critical — ignore errors silently
   }
-}
-
-/**
- * Encodes a video into an animated WebP sticker using FFmpeg,
- * strictly keeping the file size under WhatsApp's 1MB sticker limit.
- */
-async function encodeVideoToWebpSticker(inputPath, outputPath, fps = 15, maxDurationSec = 6) {
-  const durationArgs = maxDurationSec ? ['-t', String(maxDurationSec)] : [];
-  await runCommand('ffmpeg', [
-    '-y',
-    '-ss', '0',
-    '-i', inputPath,
-    ...durationArgs,
-    '-vf', `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`,
-    '-vcodec', 'libwebp',
-    '-lossless', '0',
-    '-qscale', '50',
-    '-preset', 'default',
-    '-loop', '0',
-    '-an',
-    '-vsync', '0',
-    outputPath,
-  ]);
-
-  const stat = await fs.stat(outputPath);
-  if (stat.size > 950 * 1024) {
-    // If exceeded 950KB, re-encode with tighter quality so WhatsApp never drops it
-    await runCommand('ffmpeg', [
-      '-y',
-      '-ss', '0',
-      '-i', inputPath,
-      '-t', '4.5',
-      '-vf', `fps=12,scale=384:384:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`,
-      '-vcodec', 'libwebp',
-      '-lossless', '0',
-      '-qscale', '35',
-      '-preset', 'default',
-      '-loop', '0',
-      '-an',
-      '-vsync', '0',
-      outputPath,
-    ]);
-  }
-}
-
-/**
- * Extracts the audio track from a video file and encodes to AAC (.m4a).
- */
-async function extractAudioFromVideo(inputPath, outputPath) {
-  await runCommand('ffmpeg', [
-    '-y',
-    '-i', inputPath,
-    '-vn',
-    '-c:a', 'aac',
-    '-b:a', '128k',
-    '-ar', '44100',
-    '-ac', '2',
-    outputPath,
-  ]);
 }
 
 async function safeSendMessage(sock, jid, content, options = {}) {
@@ -2262,126 +2202,6 @@ async function processSaveMediaJob(
   }
 }
 
-/**
- * Handles `.audiosticker` (or `.as`): takes a quoted video, creates an animated
- * WebP sticker synced with its audio track, and sends an audioStickerMessage.
- * - Animated WebP sticker: 512×512, 20fps, capped at 10s
- * - Audio track: extracted as AAC
- * On success reacts ✅, on failure reacts ❌.
- */
-async function processAudioStickerJob(
-  sock,
-  downloadMediaMessage,
-  msg,
-  contextInfo,
-  targetMedia
-) {
-  const sourceChatJid = msg.key.remoteJid;
-
-  // React with ⏳ while processing
-  await reactToMessage(sock, msg.key, '⏳');
-
-  if (targetMedia.fileLength > CONFIG.maxInputBytes) {
-    await reactToMessage(sock, msg.key, '❌');
-    await safeSendMessage(
-      sock,
-      sourceChatJid,
-      { text: `Video too large (${(targetMedia.fileLength / 1024 / 1024).toFixed(1)} MB). Max ${(CONFIG.maxInputBytes / 1024 / 1024).toFixed(0)} MB.` },
-      { quoted: msg }
-    );
-    return;
-  }
-
-  const workDir = path.join(os.tmpdir(), `wa-audiosticker-${crypto.randomUUID()}`);
-  await fs.mkdir(workDir, { recursive: true });
-  const inputPath = path.join(workDir, `source${targetMedia.ext || '.mp4'}`);
-  const webpPath = path.join(workDir, 'sticker.webp');
-  const audioPath = path.join(workDir, 'audio.m4a');
-
-  try {
-    // Build download message
-    const botSelfIds = new Set(
-      [normalizeAnyJid(sock.user?.id), normalizeAnyJid(sock.user?.lid)].filter(Boolean)
-    );
-    const quotedSender = normalizeAnyJid(contextInfo?.participant);
-    const normalizedChatJid = normalizeAnyJid(sourceChatJid);
-    const quotedFromMe = quotedSender
-      ? botSelfIds.has(quotedSender)
-      : botSelfIds.has(normalizedChatJid);
-
-    const downloadTargetMsg = {
-      key: {
-        remoteJid: sourceChatJid,
-        id: contextInfo.stanzaId,
-        fromMe: quotedFromMe,
-        participant: contextInfo.participant,
-      },
-      message: targetMedia.message,
-    };
-
-    logInfo(`[.audiosticker] Downloading video from ${sourceChatJid}...`);
-    await downloadMediaToFile(sock, downloadMediaMessage, downloadTargetMsg, inputPath);
-
-    const meta = await probeMedia(inputPath);
-    if (!meta.hasVideo) {
-      throw new Error('The quoted message is not a valid video.');
-    }
-
-    logInfo(`[.audiosticker] Encoding animated WebP sticker (15fps, ≤6s)...`);
-    await encodeVideoToWebpSticker(inputPath, webpPath, 15, 6);
-
-    const webpBuffer = await fs.readFile(webpPath);
-
-    // 1) Deliver the animated sticker directly to the chat
-    logInfo(`[.audiosticker] Delivering animated sticker to ${sourceChatJid}...`);
-    await safeSendMessage(
-      sock,
-      sourceChatJid,
-      {
-        sticker: webpBuffer,
-        isAnimated: true,
-      },
-      { quoted: msg }
-    );
-
-    // 2) If the video has audio, send the audio track as a synced voice note
-    if (meta.hasAudio) {
-      logInfo(`[.audiosticker] Extracting and sending synced audio note to ${sourceChatJid}...`);
-      await extractAudioFromVideo(inputPath, audioPath);
-      const audioBuffer = await fs.readFile(audioPath);
-
-      await safeSendMessage(
-        sock,
-        sourceChatJid,
-        {
-          audio: audioBuffer,
-          mimetype: 'audio/mp4',
-          ptt: true,
-        },
-        { quoted: msg }
-      );
-    }
-
-    await reactToMessage(sock, msg.key, '✅');
-    logInfo(`[.audiosticker] Successfully delivered sticker and audio to ${sourceChatJid}`);
-  } catch (err) {
-    logError(`Failed .audiosticker from ${sourceChatJid}`, err);
-    await reactToMessage(sock, msg.key, '❌');
-    try {
-      await safeSendMessage(
-        sock,
-        sourceChatJid,
-        { text: `Failed to create audio sticker: ${err.message}` },
-        { quoted: msg }
-      );
-    } catch {
-      // ignore
-    }
-  } finally {
-    await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
-  }
-}
-
 async function processDocumentJob(sock, downloadMediaMessage, msg, docMsg, classification) {
   const jid = msg.key.remoteJid;
   const caption = docMsg.caption || '';
@@ -2885,35 +2705,6 @@ async function startBot() {
         continue;
       }
 
-      // 4) .audiosticker / .asticker / .as command
-      const audioStickerMatch = trimmedText.match(/^\.(audiosticker|asticker|as)$/i);
-      if (audioStickerMatch) {
-        const quotedMedia = extractQuotedMedia(contextInfo);
-        if (!quotedMedia || quotedMedia.kind !== 'video') {
-          await reactToMessage(sock, msg.key, '❌');
-          await safeSendMessage(
-            sock,
-            remoteJid,
-            {
-              text: 'Reply to (quote) a video with `.audiosticker` (or `.as`) to convert it into an audio-synced animated sticker.',
-            },
-            { quoted: msg }
-          );
-          continue;
-        }
-
-        logInfo(`Queued .audiosticker from ${remoteJid}`);
-        enqueueJob(() =>
-          processAudioStickerJob(
-            sock,
-            downloadMediaMessage,
-            msg,
-            contextInfo,
-            quotedMedia
-          )
-        );
-        continue;
-      }
 
       const statusCmdMatch = trimmedText.match(/^\.(?:status|st)(?:\s+([\s\S]*))?$/i);
       if (statusCmdMatch && isOwner) {
